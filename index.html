@@ -63,6 +63,7 @@
     <div class="msg" id="msg">讀取中…</div>
     <div class="grabs" id="grabs"><div class="h" id="grabsH"></div><div id="grabsL"></div></div>
     <div class="foot">飯糰泉 開台時才能丟喔～</div>
+    <div class="foot" id="dbg" style="font-size:10px;color:#cbb;margin-top:6px;word-break:break-all"></div>
   </div>
 </div>
 <script>
@@ -87,6 +88,8 @@ let login=null;
     if(st.code){ history.replaceState(null,'',BASE+'#'+st.code); if(h.get('id_token')&&h.get('state')===st.state) login={prov:'twitch',tok:h.get('id_token'),nonce:st.nonce}; }
     else history.replaceState(null,'',BASE); } })();
 
+const OAUTH_ERR=(()=>{ const q=new URLSearchParams(location.search), h=new URLSearchParams(location.hash.slice(1)); const e=q.get('error')||h.get('error'); return e?e+'：'+(q.get('error_description')||h.get('error_description')||''):''; })();
+if(OAUTH_ERR&&!location.hash.includes('.')){ const st=String(new URLSearchParams(location.search).get('state')||'').split('~'); if(st.length===2) history.replaceState(null,'',BASE+'#'+st[1]); }
 const code=decodeURIComponent(location.hash.slice(1)).trim();
 const [P,S]=code.split('.');
 let C=null; try{ C=JSON.parse(new TextDecoder().decode(b64d(P))); }catch(e){}
@@ -94,6 +97,7 @@ const RED=!!(C&&C.k==='r');
 let left=null, busy=false, cbs={}, myKey='rc_mine:'+(C&&C.i);
 let NONCE=rnd();   // 這次登入綁定的一次性號碼
 
+const DBG=[]; function dbg(t){ DBG.push(t); if(DBG.length>4) DBG.shift(); $('dbg').textContent='v1.2c｜'+DBG.join('｜'); }
 function setMsg(t,cls){ const m=$('msg'); m.textContent=t; m.className='msg'+(cls?' '+cls:''); }
 function show(){
   $('to').innerHTML=C.l?(RED?'<b></b> 發的紅包':'給 <b></b> 的補丟券'):(RED?'飯糰泉發紅包啦！':'');
@@ -123,8 +127,8 @@ async function send(op,extra,nonce){
   nonce=nonce||rnd(); const ts=Math.floor(Date.now()/1000), rid=rnd().slice(0,10);
   const proof=b64e(await hmac(b64d(S),op+'|'+nonce+'|'+ts));
   return new Promise(res=>{
-    const t=setTimeout(()=>{ delete cbs[rid]; res(null); },CFG.WAIT);
-    cbs[rid]=m=>{ clearTimeout(t); res(m); };
+    const t=setTimeout(()=>{ delete cbs[rid]; dbg(op+':沒回應'); res(null); },CFG.WAIT);
+    cbs[rid]=m=>{ clearTimeout(t); dbg(op+':'+(m.ok?'ok':m.why)+(m.err?'('+m.err+')':'')); res(m); };
     fetch(CFG.NTFY+'/'+CFG.TOPIC,{method:'POST',body:JSON.stringify(Object.assign({op,p:P,nonce,ts,proof,rid},extra||{}))})
       .catch(()=>{ clearTimeout(t); delete cbs[rid]; res(null); });
   });
@@ -209,10 +213,10 @@ $('go').onclick=async()=>{ if(RED) return fire(); if(busy) return; busy=true; $(
 $('twBtn').onclick=twLogin;
 
 (async()=>{
-  if(!C||!S||!C.i){ $('big').textContent='🙏'; $('left').style.display='none'; setMsg(WHY.bad,'bad'); return; }
+  if(!C||!S||!C.i){ dbg('網址沒有券'+(OAUTH_ERR?'｜'+OAUTH_ERR:'')+'｜'+location.href.slice(0,80)); $('big').textContent='🙏'; $('left').style.display='none'; setMsg(WHY.bad,'bad'); return; }
   if(RED){ document.querySelector('.card').classList.add('red'); document.querySelector('.lid').innerHTML='<span class="ob">🧧</span>小奇點紅包'; document.title='🧧 小奇點紅包｜飯糰泉';
     $('go').style.display='none'; if(!CFG.TWITCH_CLIENT_ID) $('twBtn').style.display='none'; }
-  show();
+  show(); if(OAUTH_ERR){ dbg('登入錯誤 '+OAUTH_ERR); }
   if(C.e&&Date.now()>C.e){ setMsg(WHY.expired,'bad'); return; }
   if(!window.crypto||!crypto.subtle){ setMsg('這個瀏覽器不支援，換一個瀏覽器試試 🙏','bad'); return; }
   await listen();
