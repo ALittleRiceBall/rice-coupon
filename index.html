@@ -87,7 +87,8 @@ const b64e=b=>{ let s=''; new Uint8Array(b).forEach(x=>s+=String.fromCharCode(x)
 const b64d=s=>{ s=String(s).replace(/-/g,'+').replace(/_/g,'/'); while(s.length%4) s+='='; const t=atob(s), a=new Uint8Array(t.length); for(let i=0;i<t.length;i++) a[i]=t.charCodeAt(i); return a; };
 async function hmac(key,msg){ const k=await crypto.subtle.importKey('raw',key,{name:'HMAC',hash:'SHA-256'},false,['sign']); return new Uint8Array(await crypto.subtle.sign('HMAC',k,enc.encode(msg))).slice(0,16); }
 const rnd=()=>b64e(crypto.getRandomValues(new Uint8Array(12)));
-const BASE=location.origin+location.pathname;
+const BASE=location.origin+location.pathname.replace(/index\.html$/,'');
+const REDIRECT='https://alittlericeball.github.io/rice-coupon/';   // 登入一律跳回公開網址（Google／Twitch 只認這個）
 
 /* 登入（Twitch／Google 都用跳轉）回來時網址是 #id_token=...&state=...：state = 平台~一次性號碼~券（換了瀏覽器也找得回來） */
 let login=null, OAUTH_ERR='';
@@ -105,7 +106,7 @@ const RED=!!(C&&C.k==='r');
 let left=null, busy=false, cbs={}, myKey='rc_mine:'+(C&&C.i);
 let NONCE=rnd();   // 這次登入綁定的一次性號碼
 
-const DBG=[]; function dbg(t){ DBG.push(t); if(DBG.length>4) DBG.shift(); $('dbg').textContent='v1.3｜'+DBG.join('｜'); }
+const DBG=[]; function dbg(t){ DBG.push(t); if(DBG.length>4) DBG.shift(); $('dbg').textContent='v1.3b｜'+DBG.join('｜'); }
 function setMsg(t,cls){ const m=$('msg'); m.textContent=t; m.className='msg'+(cls?' '+cls:''); }
 function show(){
   $('to').innerHTML=C.l?(RED?'<b></b> 發的紅包':'給 <b></b> 的補丟券'):(RED?'飯糰泉發紅包啦！':'');
@@ -197,8 +198,8 @@ async function fire(){
 function oauth(prov){
   const st=(prov==='google'?'g':'tw')+'~'+NONCE+'~'+P+'.'+S;
   const q=prov==='google'
-    ?new URLSearchParams({client_id:CFG.GOOGLE_CLIENT_ID,redirect_uri:BASE,response_type:'id_token',scope:'openid profile',state:st,nonce:NONCE,prompt:'select_account'})
-    :new URLSearchParams({client_id:CFG.TWITCH_CLIENT_ID,redirect_uri:BASE,response_type:'id_token',scope:'openid',state:st,nonce:NONCE,claims:JSON.stringify({id_token:{preferred_username:null,picture:null}})});
+    ?new URLSearchParams({client_id:CFG.GOOGLE_CLIENT_ID,redirect_uri:REDIRECT,response_type:'id_token',scope:'openid profile',state:st,nonce:NONCE,prompt:'select_account'})
+    :new URLSearchParams({client_id:CFG.TWITCH_CLIENT_ID,redirect_uri:REDIRECT,response_type:'id_token',scope:'openid',state:st,nonce:NONCE,claims:JSON.stringify({id_token:{preferred_username:null,picture:null}})});
   location.href=(prov==='google'?'https://accounts.google.com/o/oauth2/v2/auth?':'https://id.twitch.tv/oauth2/authorize?')+q;
 }
 function initGoogle(){}
