@@ -106,7 +106,7 @@ const RED=!!(C&&C.k==='r');
 let left=null, busy=false, cbs={}, myKey='rc_mine:'+(C&&C.i);
 let NONCE=rnd();   // 這次登入綁定的一次性號碼
 
-const DBG=[]; function dbg(t){ DBG.push(t); if(DBG.length>4) DBG.shift(); $('dbg').textContent='v1.3b｜'+DBG.join('｜'); }
+const DBG=[]; function dbg(t){ DBG.push(t); if(DBG.length>4) DBG.shift(); $('dbg').textContent='v1.4｜'+DBG.join('｜'); }
 function setMsg(t,cls){ const m=$('msg'); m.textContent=t; m.className='msg'+(cls?' '+cls:''); }
 function show(){
   $('to').innerHTML=C.l?(RED?'<b></b> 發的紅包':'給 <b></b> 的補丟券'):(RED?'飯糰泉發紅包啦！':'');
@@ -126,23 +126,39 @@ function showGrabs(g){
 const WHY={revoked:'這張已經被收回了 🙇',expired:'已經過期了 ⌛',used:RED?'紅包被搶光了～下次早點來！🧧':'次數用完囉～謝謝你！🍙',bad:'這個連結不正確，請跟飯糰泉確認 🙏',
   login:'登入驗證失敗，再登入一次試試 🙏',nokey:'這台裝置找不到你的紅包，請重新登入一次就能拿回來 🙏'};
 
+/* 雙中繼：ntfy.sh ＋ MQTT（兩條一起送、一起聽，誰先回用誰） */
+const MQTT_URLS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt'];
+let mq=null, mqOK=false;
+function onReply(txt){ let m; try{ m=JSON.parse(txt); }catch(_){ return; } if(!m.re||!cbs[m.rid]) return; const f=cbs[m.rid]; delete cbs[m.rid]; f(m); }
+function mqStart(i){ i=i||0;
+  return new Promise(res=>{ const s=document.createElement('script'); s.src='https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js';
+    s.onload=()=>{ try{ mq=mqtt.connect(MQTT_URLS[i%MQTT_URLS.length],{clientId:'rcv_'+rnd().slice(0,12),clean:true,connectTimeout:6000,reconnectPeriod:3000});
+        mq.on('connect',()=>{ mqOK=true; mq.subscribe('rice/'+CFG.TOPIC,{qos:0}); res(true); });
+        mq.on('offline',()=>{ mqOK=false; });
+        mq.on('message',(t,buf)=>{ try{ onReply(new TextDecoder().decode(buf)); }catch(_){} });
+      }catch(e){ res(false); } };
+    s.onerror=()=>res(false); document.head.appendChild(s); setTimeout(()=>res(false),6000); });
+}
 function listen(){
   const es=new EventSource(CFG.NTFY+'/'+CFG.TOPIC+'/sse');
-  es.onmessage=e=>{ let d,m; try{ d=JSON.parse(e.data); if(d.event&&d.event!=='message') return; m=JSON.parse(d.message); }catch(_){ return; }
-    if(!m.re||!cbs[m.rid]) return; const f=cbs[m.rid]; delete cbs[m.rid]; f(m); };
-  return new Promise(res=>{ es.onopen=()=>res(true); setTimeout(()=>res(false),5000); });
+  es.onmessage=e=>{ let d; try{ d=JSON.parse(e.data); if(d.event&&d.event!=='message') return; }catch(_){ return; } onReply(d.message); };
+  const a=new Promise(res=>{ es.onopen=()=>res(true); es.onerror=()=>res(false); setTimeout(()=>res(false),5000); });
+  const b=mqStart();
+  return Promise.all([a,b]).then(([x,y])=>{ dbg('ntfy'+(x?'✔':'✖')+' mqtt'+(y?'✔':'✖')); return x||y; });
 }
 async function send(op,extra,nonce){
   nonce=nonce||rnd(); const ts=Math.floor(Date.now()/1000), rid=rnd().slice(0,10);
   const proof=b64e(await hmac(b64d(S),op+'|'+nonce+'|'+ts));
+  const body=JSON.stringify(Object.assign({op,p:P,nonce,ts,proof,rid},extra||{}));
   return new Promise(res=>{
     const t=setTimeout(()=>{ delete cbs[rid]; dbg(op+':沒回應'); res(null); },CFG.WAIT);
     cbs[rid]=m=>{ clearTimeout(t); dbg(op+':'+(m.ok?'ok':m.why)+(m.err?'('+m.err+')':'')); res(m); };
-    fetch(CFG.NTFY+'/'+CFG.TOPIC,{method:'POST',body:JSON.stringify(Object.assign({op,p:P,nonce,ts,proof,rid},extra||{}))})
-      .catch(()=>{ clearTimeout(t); delete cbs[rid]; res(null); });
+    let sent=0;
+    fetch(CFG.NTFY+'/'+CFG.TOPIC,{method:'POST',body}).then(r=>{ if(r.ok) sent++; else dbg('ntfy '+r.status); }).catch(()=>dbg('ntfy✖'));
+    if(mq&&mqOK){ mq.publish('rice/'+CFG.TOPIC,body,{qos:0}); sent++; }
   });
 }
-const OFFLINE='飯糰泉現在好像沒開台（或小奇點沒開），開台的時候再來按喔～';
+const OFFLINE='飯糰泉的小奇點現在沒開著（OBS 沒開），等飯糰泉開著 OBS 的時候再來按喔～';
 function handle(m,isUse){
   if(!m){ setMsg(OFFLINE,'bad'); $('go').disabled=false; return; }
   if(m.left!=null){ left=m.left; show(); }
