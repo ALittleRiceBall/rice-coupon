@@ -30,6 +30,19 @@
   .msg{margin-top:16px;min-height:2.8em;font-size:15px;line-height:1.5}
   .msg.ok{color:#2f8a4a;font-weight:700}.msg.bad{color:#c0392b;font-weight:700}
   .foot{margin-top:14px;font-size:12px;color:#b89474}
+  .card.red{border-color:#d9412b;box-shadow:0 8px 0 #f0b3a6,0 18px 30px rgba(160,40,20,.18)}
+  .card.red .lid{background:linear-gradient(#e2492f,#c9331d)}
+  .card.red .big{color:#d9412b}
+  .logins{display:none;margin-top:18px;gap:10px;flex-direction:column;align-items:center}
+  .logins.on{display:flex}
+  .tw{width:100%;border:0;border-radius:999px;background:#9146ff;color:#fff;font:inherit;font-weight:900;font-size:17px;padding:12px 0;box-shadow:0 5px 0 #6a2fd0;cursor:pointer;letter-spacing:.05em;margin:0}
+  .gbtn{min-height:44px}
+  .grabs{margin-top:16px;text-align:left;display:none;border-top:2px dashed #f0d2b0;padding-top:10px}
+  .grabs.on{display:block}
+  .grabs .h{font-size:13px;color:#a0714b;margin-bottom:6px}
+  .grabs .r{display:flex;justify-content:space-between;font-size:14px;padding:4px 2px;border-bottom:1px solid #f6e3cc}
+  .grabs .r b{color:#d9412b}
+  .grabs .best{font-size:11px;color:#c99400;margin-left:6px}
   .pop{position:fixed;font-size:34px;pointer-events:none;animation:fly 1.1s ease-out forwards}
   @keyframes fly{from{transform:translate(0,0) rotate(0);opacity:1}to{transform:translate(var(--dx),-220px) rotate(var(--r));opacity:0}}
 </style>
@@ -43,32 +56,59 @@
     <div>每按一次丟出</div>
     <div class="left" id="left">剩 <b>?</b> 次</div>
     <button id="go" disabled>丟！</button>
+    <div class="logins" id="logins">
+      <button class="tw" id="twBtn">用 Twitch 登入搶</button>
+      <div class="gbtn" id="gBtn"></div>
+    </div>
     <div class="msg" id="msg">讀取中…</div>
+    <div class="grabs" id="grabs"><div class="h" id="grabsH"></div><div id="grabsL"></div></div>
     <div class="foot">飯糰泉 開台時才能丟喔～</div>
   </div>
 </div>
 <script>
-const CFG={NTFY:'https://ntfy.sh',TOPIC:'rice-coupon-797948a05ab3',WAIT:7000};
+const CFG={NTFY:'https://ntfy.sh',TOPIC:'rice-coupon-797948a05ab3',WAIT:9000,
+  TWITCH_CLIENT_ID:'',GOOGLE_CLIENT_ID:''};
 const $=id=>document.getElementById(id);
 const enc=new TextEncoder();
 const b64e=b=>{ let s=''; new Uint8Array(b).forEach(x=>s+=String.fromCharCode(x)); return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); };
 const b64d=s=>{ s=String(s).replace(/-/g,'+').replace(/_/g,'/'); while(s.length%4) s+='='; const t=atob(s), a=new Uint8Array(t.length); for(let i=0;i<t.length;i++) a[i]=t.charCodeAt(i); return a; };
 async function hmac(key,msg){ const k=await crypto.subtle.importKey('raw',key,{name:'HMAC',hash:'SHA-256'},false,['sign']); return new Uint8Array(await crypto.subtle.sign('HMAC',k,enc.encode(msg))).slice(0,16); }
 const rnd=()=>b64e(crypto.getRandomValues(new Uint8Array(12)));
+const BASE=location.origin+location.pathname;
+
+/* Twitch 登入回來時網址是 #id_token=...&state=...：把券和 nonce 從 sessionStorage 拿回來 */
+let login=null;
+(()=>{ const h=new URLSearchParams(location.hash.slice(1));
+  if(h.get('id_token')||h.get('error')){ let st={}; try{ st=JSON.parse(sessionStorage.getItem('rc_tw')||'{}'); }catch(e){}
+    sessionStorage.removeItem('rc_tw');
+    if(st.code){ history.replaceState(null,'',BASE+'#'+st.code); if(h.get('id_token')&&h.get('state')===st.state) login={prov:'twitch',tok:h.get('id_token'),nonce:st.nonce}; }
+    else history.replaceState(null,'',BASE); } })();
 
 const code=decodeURIComponent(location.hash.slice(1)).trim();
 const [P,S]=code.split('.');
 let C=null; try{ C=JSON.parse(new TextDecoder().decode(b64d(P))); }catch(e){}
-let left=null, busy=false, timer=null, cbs={}, offset=0;
+const RED=!!(C&&C.k==='r');
+let left=null, busy=false, cbs={}, myKey='rc_mine:'+(C&&C.i);
+let NONCE=rnd();   // 這次登入綁定的一次性號碼
 
 function setMsg(t,cls){ const m=$('msg'); m.textContent=t; m.className='msg'+(cls?' '+cls:''); }
 function show(){
-  $('to').innerHTML=C.l?'給 <b></b> 的補丟券':'';
+  $('to').innerHTML=C.l?(RED?'<b></b> 發的紅包':'給 <b></b> 的補丟券'):(RED?'飯糰泉發紅包啦！':'');
   if(C.l) $('to').querySelector('b').textContent=C.l;
-  $('big').innerHTML=C.n+'<small>顆</small>';
-  $('left').innerHTML=left==null?'可用 <b>'+C.m+'</b> 次':'剩 <b>'+left+'</b> / '+C.m+' 次';
+  if(RED){ $('big').innerHTML=(C.mo==='l'?C.T:C.n*C.m)+'<small>顆</small>'; $('big').nextElementSibling.textContent=C.mo==='l'?'拼手氣，'+C.m+' 份隨機分':'分成 '+C.m+' 份，每份 '+C.n+' 顆';
+    $('left').innerHTML=left==null?'共 <b>'+C.m+'</b> 份':'剩 <b>'+left+'</b> / '+C.m+' 份'; }
+  else{ $('big').innerHTML=C.n+'<small>顆</small>'; $('left').innerHTML=left==null?'可用 <b>'+C.m+'</b> 次':'剩 <b>'+left+'</b> / '+C.m+' 次'; }
 }
-const WHY={revoked:'這張補丟券已經被收回了 🙇',expired:'這張補丟券已經過期了 ⌛',used:'次數用完囉～謝謝你！🍙',bad:'這個連結不正確，請跟飯糰泉確認 🙏'};
+function showGrabs(g){
+  if(!RED||!g) return; $('grabs').classList.toggle('on',g.length>0);
+  $('grabsH').textContent='已被搶 '+g.length+' / '+C.m+' 份';
+  let best=(C.mo==='l'&&g.length===C.m)?Math.max(...g.map(x=>x[1])):-1;
+  $('grabsL').innerHTML=''; g.forEach(([nm,a,pv])=>{ const r=document.createElement('div'); r.className='r';
+    r.innerHTML='<span><span class="n"></span>'+(a===best?'<span class="best">👑 手氣最佳</span>':'')+'</span><b>'+a+' 顆</b>';
+    r.querySelector('.n').textContent=(pv==='g'?'▶ ':'🟣 ')+nm; $('grabsL').appendChild(r); best===a&&(best=-2); });
+}
+const WHY={revoked:'這張已經被收回了 🙇',expired:'已經過期了 ⌛',used:RED?'紅包被搶光了～下次早點來！🧧':'次數用完囉～謝謝你！🍙',bad:'這個連結不正確，請跟飯糰泉確認 🙏',
+  login:'登入驗證失敗，再登入一次試試 🙏'};
 
 function listen(){
   const es=new EventSource(CFG.NTFY+'/'+CFG.TOPIC+'/sse');
@@ -76,21 +116,22 @@ function listen(){
     if(!m.re||!cbs[m.rid]) return; const f=cbs[m.rid]; delete cbs[m.rid]; f(m); };
   return new Promise(res=>{ es.onopen=()=>res(true); setTimeout(()=>res(false),5000); });
 }
-async function send(op){
-  const nonce=rnd(), ts=Math.floor(Date.now()/1000)+offset, rid=rnd().slice(0,10);
+async function send(op,extra,nonce){
+  nonce=nonce||rnd(); const ts=Math.floor(Date.now()/1000), rid=rnd().slice(0,10);
   const proof=b64e(await hmac(b64d(S),op+'|'+nonce+'|'+ts));
   return new Promise(res=>{
     const t=setTimeout(()=>{ delete cbs[rid]; res(null); },CFG.WAIT);
     cbs[rid]=m=>{ clearTimeout(t); res(m); };
-    fetch(CFG.NTFY+'/'+CFG.TOPIC,{method:'POST',body:JSON.stringify({op,p:P,nonce,ts,proof,rid})})
-      .then(r=>r.json()).then(d=>{ if(d&&d.time&&Math.abs(d.time-ts)>30) offset+=d.time-ts; }).catch(()=>{ clearTimeout(t); delete cbs[rid]; res(null); });
+    fetch(CFG.NTFY+'/'+CFG.TOPIC,{method:'POST',body:JSON.stringify(Object.assign({op,p:P,nonce,ts,proof,rid},extra||{}))})
+      .catch(()=>{ clearTimeout(t); delete cbs[rid]; res(null); });
   });
 }
+const OFFLINE='飯糰泉現在好像沒開台（或小奇點沒開），開台的時候再來按喔～';
 function handle(m,isUse){
-  if(!m){ setMsg('飯糰泉現在好像沒開台（或小奇點沒開），開台的時候再來按喔～','bad'); $('go').disabled=false; return; }
+  if(!m){ setMsg(OFFLINE,'bad'); $('go').disabled=false; return; }
   if(m.left!=null){ left=m.left; show(); }
   if(m.ok){
-    if(isUse){ setMsg('丟出去了！'+C.n+' 顆飛向飯糰泉 🍙✨','ok'); pop(); }
+    if(isUse){ setMsg('丟出去了！'+C.n+' 顆飛向飯糰泉 🍙✨','ok'); pop(C.n); }
     else setMsg(left>0?'準備好了，按下去就會丟喔！':'',left>0?'':'bad');
     if(left<=0){ setMsg(isUse?'丟出去了！這是最後一次，謝謝你～🍙':WHY.used,isUse?'ok':'bad'); $('go').disabled=true; $('go').textContent='用完了'; return; }
     $('go').disabled=false; return;
@@ -99,22 +140,66 @@ function handle(m,isUse){
   setMsg(WHY[m.why]||'沒有丟成功，再試一次？','bad');
   if(WHY[m.why]){ $('go').disabled=true; if(m.why!=='bad') $('go').textContent=m.why==='used'?'用完了':'不能用'; } else $('go').disabled=false;
 }
-function pop(){ const b=$('go').getBoundingClientRect(); const em=['🍙','🍬','🌟','🍙'];
-  for(let i=0;i<Math.min(12,C.n);i++){ const s=document.createElement('div'); s.className='pop'; s.textContent=em[i%em.length];
-    s.style.left=(b.left+b.width/2-17+(Math.random()-.5)*b.width*.6)+'px'; s.style.top=(b.top-10)+'px';
+/* ---------- 紅包 ---------- */
+function redState(m){
+  if(!m){ setMsg(OFFLINE,'bad'); return false; }
+  if(m.left!=null){ left=m.left; show(); } showGrabs(m.g);
+  let mine=null; try{ mine=JSON.parse(localStorage.getItem(myKey)||'null'); }catch(e){}
+  if(mine){ setMsg(mine.nm+'，你搶到了 '+mine.a+' 顆！🧧','ok'); $('logins').classList.remove('on'); return false; }
+  if(!m.ok&&WHY[m.why]&&m.why!=='login'){ setMsg(WHY[m.why],'bad'); $('logins').classList.remove('on'); return false; }
+  if(left!=null&&left<=0){ setMsg(WHY.used,'bad'); $('logins').classList.remove('on'); return false; }
+  return true;
+}
+async function grab(lg){
+  if(busy) return; busy=true; $('logins').classList.remove('on'); setMsg('搶紅包中…🧧');
+  const m=await send('grab',{prov:lg.prov,tok:lg.tok},lg.nonce); busy=false;
+  NONCE=rnd(); initGoogle();   // 用過的號碼不能再用
+  if(!m){ setMsg(OFFLINE,'bad'); $('logins').classList.add('on'); return; }
+  if(m.left!=null){ left=m.left; show(); } showGrabs(m.g);
+  if(m.ok){ localStorage.setItem(myKey,JSON.stringify({nm:m.nm,a:m.amt})); setMsg(m.nm+'，你搶到了 '+m.amt+' 顆！🧧✨','ok'); pop(m.amt); return; }
+  if(m.why==='dup'){ localStorage.setItem(myKey,JSON.stringify({nm:m.nm,a:m.amt})); setMsg(m.nm+'，你已經搶過了（'+m.amt+' 顆）～','ok'); return; }
+  setMsg(WHY[m.why]||'沒搶到，再試一次？','bad');
+  if(m.why==='login'||!WHY[m.why]) $('logins').classList.add('on');
+}
+function twLogin(){
+  const st=rnd(); sessionStorage.setItem('rc_tw',JSON.stringify({code,state:st,nonce:NONCE}));
+  const q=new URLSearchParams({client_id:CFG.TWITCH_CLIENT_ID,redirect_uri:BASE,response_type:'id_token',scope:'openid',state:st,nonce:NONCE,
+    claims:JSON.stringify({id_token:{preferred_username:null,picture:null}})});
+  location.href='https://id.twitch.tv/oauth2/authorize?'+q;
+}
+let gReady=false;
+function initGoogle(){
+  if(!CFG.GOOGLE_CLIENT_ID){ $('gBtn').style.display='none'; return; }
+  const go=()=>{ if(!window.google||!google.accounts) return setTimeout(go,300);
+    google.accounts.id.initialize({client_id:CFG.GOOGLE_CLIENT_ID,nonce:NONCE,auto_select:false,cancel_on_tap_outside:true,
+      callback:r=>{ if(r&&r.credential) grab({prov:'google',tok:r.credential,nonce:NONCE}); }});
+    google.accounts.id.renderButton($('gBtn'),{theme:'outline',size:'large',shape:'pill',text:'signin_with',locale:'zh-TW',width:280});
+    gReady=true; };
+  if(!document.getElementById('gsi')){ const sc=document.createElement('script'); sc.id='gsi'; sc.src='https://accounts.google.com/gsi/client'; sc.async=true; document.head.appendChild(sc); }
+  go();
+}
+function pop(n){ const b=$('big').getBoundingClientRect(); const em=RED?['🧧','🍙','🌟','🍙']:['🍙','🍬','🌟','🍙'];
+  for(let i=0;i<Math.min(12,n);i++){ const s=document.createElement('div'); s.className='pop'; s.textContent=em[i%em.length];
+    s.style.left=(b.left+b.width/2-17+(Math.random()-.5)*160)+'px'; s.style.top=(b.top+20)+'px';
     s.style.setProperty('--dx',((Math.random()-.5)*240)+'px'); s.style.setProperty('--r',((Math.random()-.5)*720)+'deg');
     s.style.animationDelay=(i*60)+'ms'; document.body.appendChild(s); setTimeout(()=>s.remove(),1400); } }
 
 addEventListener('hashchange',()=>location.reload());
 $('go').onclick=async()=>{ if(busy) return; busy=true; $('go').disabled=true; setMsg('丟丟中…'); handle(await send('use'),true); busy=false; };
+$('twBtn').onclick=twLogin;
 
 (async()=>{
   if(!C||!S||!C.i){ $('big').textContent='🙏'; $('left').style.display='none'; setMsg(WHY.bad,'bad'); return; }
+  if(RED){ document.querySelector('.card').classList.add('red'); document.querySelector('.lid').innerHTML='<span class="ob">🧧</span>小奇點紅包'; document.title='🧧 小奇點紅包｜飯糰泉';
+    $('go').style.display='none'; if(!CFG.TWITCH_CLIENT_ID) $('twBtn').style.display='none'; }
   show();
   if(C.e&&Date.now()>C.e){ setMsg(WHY.expired,'bad'); return; }
   if(!window.crypto||!crypto.subtle){ setMsg('這個瀏覽器不支援，換一個瀏覽器試試 🙏','bad'); return; }
   await listen();
-  handle(await send('peek'),false);
+  if(!RED) return handle(await send('peek'),false);
+  const pk=await send('peek');
+  if(login) return grab(login);          // Twitch 登入剛回來
+  if(redState(pk)){ setMsg('登入後就會自動搶，每個帳號限搶一次'); $('logins').classList.add('on'); initGoogle(); }
 })();
 </script>
 </body>
