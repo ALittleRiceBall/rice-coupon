@@ -81,6 +81,9 @@ let login=null;
 (()=>{ const h=new URLSearchParams(location.hash.slice(1));
   if(h.get('id_token')||h.get('error')){ let st={}; try{ st=JSON.parse(sessionStorage.getItem('rc_tw')||'{}'); }catch(e){}
     sessionStorage.removeItem('rc_tw');
+    // 換了瀏覽器跳回來（例如手機跳到 Twitch App 再回來）時 sessionStorage 是空的 → 從 state 拿回券（state = 一次性號碼~券）
+    const sp=String(h.get('state')||'').split('~');
+    if(!st.code&&sp.length===2){ st={code:sp[1],state:h.get('state'),nonce:sp[0]}; }
     if(st.code){ history.replaceState(null,'',BASE+'#'+st.code); if(h.get('id_token')&&h.get('state')===st.state) login={prov:'twitch',tok:h.get('id_token'),nonce:st.nonce}; }
     else history.replaceState(null,'',BASE); } })();
 
@@ -179,7 +182,7 @@ async function fire(){
   setMsg(WHY[m.why]||'沒有丟成功，再試一次？','bad'); $('go').disabled=!!WHY[m.why];
 }
 function twLogin(){
-  const st=rnd(); sessionStorage.setItem('rc_tw',JSON.stringify({code,state:st,nonce:NONCE}));
+  const st=NONCE+'~'+code; sessionStorage.setItem('rc_tw',JSON.stringify({code,state:st,nonce:NONCE}));
   const q=new URLSearchParams({client_id:CFG.TWITCH_CLIENT_ID,redirect_uri:BASE,response_type:'id_token',scope:'openid',state:st,nonce:NONCE,
     claims:JSON.stringify({id_token:{preferred_username:null,picture:null}})});
   location.href='https://id.twitch.tv/oauth2/authorize?'+q;
