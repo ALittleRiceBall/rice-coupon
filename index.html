@@ -35,8 +35,18 @@
   .card.red .big{color:#d9412b}
   .logins{display:none;margin-top:18px;gap:10px;flex-direction:column;align-items:center}
   .logins.on{display:flex}
-  .tw{width:100%;border:0;border-radius:999px;background:#9146ff;color:#fff;font:inherit;font-weight:900;font-size:17px;padding:12px 0;box-shadow:0 5px 0 #6a2fd0;cursor:pointer;letter-spacing:.05em;margin:0}
-  .gbtn{min-height:44px}
+  .lg{width:100%;border:0;border-radius:999px;color:#fff;font:inherit;font-weight:900;font-size:17px;padding:12px 0;cursor:pointer;letter-spacing:.05em;margin:0;display:flex;align-items:center;justify-content:center;gap:10px}
+  .lg svg{width:22px;height:22px;flex:none}
+  .lg.tw{background:#9146ff;box-shadow:0 5px 0 #6a2fd0}
+  .lg.yt{background:#ff0033;box-shadow:0 5px 0 #b80025}
+  .lg:active{transform:translateY(4px);box-shadow:0 1px 0 rgba(0,0,0,.25)}
+  .mylink{display:none;margin-top:16px;background:#fff;border:2px dashed #e5671b;border-radius:14px;padding:10px 12px;text-align:left}
+  .mylink.on{display:block}
+  .mylink .t{font-size:13px;font-weight:700;color:#e5671b}
+  .mylink .d{font-size:12px;color:#a0714b;margin:2px 0 8px}
+  .mylink .row{display:flex;gap:6px}
+  .mylink input{flex:1;min-width:0;font:inherit;font-size:12px;padding:6px 8px;border:2px solid #f0d2b0;border-radius:8px;color:#5a3a22}
+  .mylink button.cp{margin:0;width:auto;padding:6px 14px;font-size:14px;letter-spacing:0;box-shadow:0 3px 0 #b84d0f}
   .grabs{margin-top:16px;text-align:left;display:none;border-top:2px dashed #f0d2b0;padding-top:10px}
   .grabs.on{display:block}
   .grabs .h{font-size:13px;color:#a0714b;margin-bottom:6px}
@@ -57,10 +67,12 @@
     <div class="left" id="left">剩 <b>?</b> 次</div>
     <button id="go" disabled>丟！</button>
     <div class="logins" id="logins">
-      <button class="tw" id="twBtn">用 Twitch 登入搶</button>
-      <div class="gbtn" id="gBtn"></div>
+      <button class="lg tw" id="twBtn"><svg viewBox="0 0 24 24" fill="#fff"><path d="M4.3 2 2.5 6.6v15.1h5.2V24h2.9l2.8-2.8h4.2l5.8-5.8V2H4.3zm16 12.4-3.3 3.3h-5.2l-2.8 2.8v-2.8H4.6V4.1h15.7v10.3zM17 8v6h-2V8h2zm-5.5 0v6h-2V8h2z"/></svg>用 Twitch 登入搶</button>
+      <button class="lg yt" id="gBtn"><svg viewBox="0 0 24 24"><path fill="#fff" d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8z"/><path fill="#ff0033" d="M9.6 15.6 15.8 12 9.6 8.4z"/></svg>用 YouTube 登入搶</button>
     </div>
     <div class="msg" id="msg">讀取中…</div>
+    <div class="mylink" id="mylink"><div class="t">🔗 你的專屬連結</div><div class="d">存起來，想丟的時候打開它按「丟！」就好（不要給別人，拿到的人就能幫你丟）</div>
+      <div class="row"><input id="mylinkIn" readonly><button class="cp" id="mylinkCp">複製</button></div></div>
     <div class="grabs" id="grabs"><div class="h" id="grabsH"></div><div id="grabsL"></div></div>
     <div class="foot">飯糰泉 開台時才能丟喔～</div>
     <div class="foot" id="dbg" style="font-size:10px;color:#cbb;margin-top:6px;word-break:break-all"></div>
@@ -77,27 +89,23 @@ async function hmac(key,msg){ const k=await crypto.subtle.importKey('raw',key,{n
 const rnd=()=>b64e(crypto.getRandomValues(new Uint8Array(12)));
 const BASE=location.origin+location.pathname;
 
-/* Twitch 登入回來時網址是 #id_token=...&state=...：把券和 nonce 從 sessionStorage 拿回來 */
-let login=null;
-(()=>{ const h=new URLSearchParams(location.hash.slice(1));
-  if(h.get('id_token')||h.get('error')){ let st={}; try{ st=JSON.parse(sessionStorage.getItem('rc_tw')||'{}'); }catch(e){}
-    sessionStorage.removeItem('rc_tw');
-    // 換了瀏覽器跳回來（例如手機跳到 Twitch App 再回來）時 sessionStorage 是空的 → 從 state 拿回券（state = 一次性號碼~券）
-    const sp=String(h.get('state')||'').split('~');
-    if(!st.code&&sp.length===2){ st={code:sp[1],state:h.get('state'),nonce:sp[0]}; }
-    if(st.code){ history.replaceState(null,'',BASE+'#'+st.code); if(h.get('id_token')&&h.get('state')===st.state) login={prov:'twitch',tok:h.get('id_token'),nonce:st.nonce}; }
-    else history.replaceState(null,'',BASE); } })();
-
-const OAUTH_ERR=(()=>{ const q=new URLSearchParams(location.search), h=new URLSearchParams(location.hash.slice(1)); const e=q.get('error')||h.get('error'); return e?e+'：'+(q.get('error_description')||h.get('error_description')||''):''; })();
-if(OAUTH_ERR&&!location.hash.includes('.')){ const st=String(new URLSearchParams(location.search).get('state')||'').split('~'); if(st.length===2) history.replaceState(null,'',BASE+'#'+st[1]); }
+/* 登入（Twitch／Google 都用跳轉）回來時網址是 #id_token=...&state=...：state = 平台~一次性號碼~券（換了瀏覽器也找得回來） */
+let login=null, OAUTH_ERR='';
+(()=>{ const q=new URLSearchParams(location.search), h=new URLSearchParams(location.hash.slice(1));
+  const tok=h.get('id_token'), err=h.get('error')||q.get('error'), state=h.get('state')||q.get('state');
+  if(!tok&&!err) return;
+  if(err) OAUTH_ERR=err+'：'+(h.get('error_description')||q.get('error_description')||'');
+  const sp=String(state||'').split('~');
+  if(sp.length===3){ history.replaceState(null,'',BASE+'#'+sp[2]); if(tok) login={prov:sp[0]==='g'?'google':'twitch',tok,nonce:sp[1]}; }
+  else history.replaceState(null,'',BASE); })();
 const code=decodeURIComponent(location.hash.slice(1)).trim();
-const [P,S]=code.split('.');
+const [P,S,MYK]=code.split('.');   // 第三段 = 專屬連結的密語
 let C=null; try{ C=JSON.parse(new TextDecoder().decode(b64d(P))); }catch(e){}
 const RED=!!(C&&C.k==='r');
 let left=null, busy=false, cbs={}, myKey='rc_mine:'+(C&&C.i);
 let NONCE=rnd();   // 這次登入綁定的一次性號碼
 
-const DBG=[]; function dbg(t){ DBG.push(t); if(DBG.length>4) DBG.shift(); $('dbg').textContent='v1.2c｜'+DBG.join('｜'); }
+const DBG=[]; function dbg(t){ DBG.push(t); if(DBG.length>4) DBG.shift(); $('dbg').textContent='v1.3｜'+DBG.join('｜'); }
 function setMsg(t,cls){ const m=$('msg'); m.textContent=t; m.className='msg'+(cls?' '+cls:''); }
 function show(){
   $('to').innerHTML=C.l?(RED?'<b></b> 發的紅包':'給 <b></b> 的補丟券'):(RED?'飯糰泉發紅包啦！':'');
@@ -160,6 +168,7 @@ function redState(m){
 function getMine(){ try{ return JSON.parse(localStorage.getItem(myKey)||'null'); }catch(e){ return null; } }
 function showMine(mine){
   $('grabs').classList.add('on');
+  if(mine.k&&!mine.f){ $('mylink').classList.add('on'); $('mylinkIn').value=BASE+'#'+P+'.'+S+'.'+mine.k; } else $('mylink').classList.remove('on');
   if(mine.f){ setMsg(mine.nm+'，你的 '+mine.a+' 顆已經丟出去了，謝謝你～🍙','ok'); $('go').style.display='none'; return; }
   setMsg(mine.nm+'，你搶到了 '+mine.a+' 顆！🧧 想丟的時候按下面的按鈕（開台時才丟得出去）','ok');
   $('go').style.display=''; $('go').disabled=false; $('go').textContent='丟！（'+mine.a+' 顆）';
@@ -185,23 +194,14 @@ async function fire(){
   if(m.why==='nokey'){ localStorage.removeItem(myKey); setMsg(WHY.nokey,'bad'); $('go').style.display='none'; $('logins').classList.add('on'); initGoogle(); return; }
   setMsg(WHY[m.why]||'沒有丟成功，再試一次？','bad'); $('go').disabled=!!WHY[m.why];
 }
-function twLogin(){
-  const st=NONCE+'~'+code; sessionStorage.setItem('rc_tw',JSON.stringify({code,state:st,nonce:NONCE}));
-  const q=new URLSearchParams({client_id:CFG.TWITCH_CLIENT_ID,redirect_uri:BASE,response_type:'id_token',scope:'openid',state:st,nonce:NONCE,
-    claims:JSON.stringify({id_token:{preferred_username:null,picture:null}})});
-  location.href='https://id.twitch.tv/oauth2/authorize?'+q;
+function oauth(prov){
+  const st=(prov==='google'?'g':'tw')+'~'+NONCE+'~'+P+'.'+S;
+  const q=prov==='google'
+    ?new URLSearchParams({client_id:CFG.GOOGLE_CLIENT_ID,redirect_uri:BASE,response_type:'id_token',scope:'openid profile',state:st,nonce:NONCE,prompt:'select_account'})
+    :new URLSearchParams({client_id:CFG.TWITCH_CLIENT_ID,redirect_uri:BASE,response_type:'id_token',scope:'openid',state:st,nonce:NONCE,claims:JSON.stringify({id_token:{preferred_username:null,picture:null}})});
+  location.href=(prov==='google'?'https://accounts.google.com/o/oauth2/v2/auth?':'https://id.twitch.tv/oauth2/authorize?')+q;
 }
-let gReady=false;
-function initGoogle(){
-  if(!CFG.GOOGLE_CLIENT_ID){ $('gBtn').style.display='none'; return; }
-  const go=()=>{ if(!window.google||!google.accounts) return setTimeout(go,300);
-    google.accounts.id.initialize({client_id:CFG.GOOGLE_CLIENT_ID,nonce:NONCE,auto_select:false,cancel_on_tap_outside:true,
-      callback:r=>{ if(r&&r.credential) grab({prov:'google',tok:r.credential,nonce:NONCE}); }});
-    google.accounts.id.renderButton($('gBtn'),{theme:'outline',size:'large',shape:'pill',text:'signin_with',locale:'zh-TW',width:280});
-    gReady=true; };
-  if(!document.getElementById('gsi')){ const sc=document.createElement('script'); sc.id='gsi'; sc.src='https://accounts.google.com/gsi/client'; sc.async=true; document.head.appendChild(sc); }
-  go();
-}
+function initGoogle(){}
 function pop(n){ const b=$('big').getBoundingClientRect(); const em=RED?['🧧','🍙','🌟','🍙']:['🍙','🍬','🌟','🍙'];
   for(let i=0;i<Math.min(12,n);i++){ const s=document.createElement('div'); s.className='pop'; s.textContent=em[i%em.length];
     s.style.left=(b.left+b.width/2-17+(Math.random()-.5)*160)+'px'; s.style.top=(b.top+20)+'px';
@@ -210,19 +210,24 @@ function pop(n){ const b=$('big').getBoundingClientRect(); const em=RED?['🧧',
 
 addEventListener('hashchange',()=>location.reload());
 $('go').onclick=async()=>{ if(RED) return fire(); if(busy) return; busy=true; $('go').disabled=true; setMsg('丟丟中…'); handle(await send('use'),true); busy=false; };
-$('twBtn').onclick=twLogin;
+$('twBtn').onclick=()=>oauth('twitch'); $('gBtn').onclick=()=>oauth('google');
+$('mylinkCp').onclick=async()=>{ try{ await navigator.clipboard.writeText($('mylinkIn').value); $('mylinkCp').textContent='已複製'; setTimeout(()=>$('mylinkCp').textContent='複製',1500); }catch(e){ $('mylinkIn').select(); } };
 
 (async()=>{
   if(!C||!S||!C.i){ dbg('網址沒有券'+(OAUTH_ERR?'｜'+OAUTH_ERR:'')+'｜'+location.href.slice(0,80)); $('big').textContent='🙏'; $('left').style.display='none'; setMsg(WHY.bad,'bad'); return; }
   if(RED){ document.querySelector('.card').classList.add('red'); document.querySelector('.lid').innerHTML='<span class="ob">🧧</span>小奇點紅包'; document.title='🧧 小奇點紅包｜飯糰泉';
-    $('go').style.display='none'; if(!CFG.TWITCH_CLIENT_ID) $('twBtn').style.display='none'; }
+    $('go').style.display='none'; if(!CFG.TWITCH_CLIENT_ID) $('twBtn').style.display='none'; if(!CFG.GOOGLE_CLIENT_ID) $('gBtn').style.display='none'; }
   show(); if(OAUTH_ERR){ dbg('登入錯誤 '+OAUTH_ERR); }
   if(C.e&&Date.now()>C.e){ setMsg(WHY.expired,'bad'); return; }
   if(!window.crypto||!crypto.subtle){ setMsg('這個瀏覽器不支援，換一個瀏覽器試試 🙏','bad'); return; }
   await listen();
   if(!RED) return handle(await send('peek'),false);
-  const pk=await send('peek');
-  if(login) return grab(login);          // Twitch 登入剛回來
+  let myH='';
+  if(MYK){ try{ myH=b64e(new Uint8Array(await crypto.subtle.digest('SHA-256',b64d(MYK)))); }catch(e){} }
+  const pk=await send('peek',myH?{h:myH}:{});
+  if(login) return grab(login);          // 登入剛回來
+  if(MYK){ if(pk&&pk.mine){ localStorage.setItem(myKey,JSON.stringify({nm:pk.mine.nm,a:pk.mine.a,k:MYK,f:pk.mine.f})); }
+    else if(pk&&pk.ok){ const mm=getMine(); if(!mm||mm.k===MYK) localStorage.removeItem(myKey); setMsg('這條專屬連結已經失效了（可能在別的裝置重新登入過），請用那台裝置的連結，或重新登入一次 🙏','bad'); } }
   if(redState(pk)){ setMsg('登入後就會自動搶，每個帳號限搶一次'); $('logins').classList.add('on'); initGoogle(); }
 })();
 </script>
