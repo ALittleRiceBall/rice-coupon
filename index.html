@@ -104,9 +104,12 @@ const [P,S,MYK]=code.split('.');   // 第三段 = 專屬連結的密語
 let C=null; try{ C=JSON.parse(new TextDecoder().decode(b64d(P))); }catch(e){}
 const RED=!!(C&&C.k==='r');
 let left=null, busy=false, cbs={}, myKey='rc_mine:'+(C&&C.i);
-let NONCE=rnd();   // 這次登入綁定的一次性號碼
+let BOARD=null;    // 紅包公告欄（小奇點最後一次公布的：誰搶到幾顆）
+const sha=async str=>b64e(new Uint8Array(await crypto.subtle.digest('SHA-256',typeof str==='string'?enc.encode(str):str)));
+const bindOf=async(i,h)=>(await sha('rc|'+i+'|'+h)).slice(0,22);
+const jwtPl=t=>{ try{ return JSON.parse(new TextDecoder().decode(b64d(String(t).split('.')[1]))); }catch(e){ return {}; } };
 
-const DBG=[]; function dbg(t){ DBG.push(t); if(DBG.length>4) DBG.shift(); $('dbg').textContent='v1.5｜'+DBG.join('｜'); }
+const DBG=[]; function dbg(t){ DBG.push(t); if(DBG.length>4) DBG.shift(); $('dbg').textContent='v1.6｜'+DBG.join('｜'); }
 function setMsg(t,cls){ const m=$('msg'); m.textContent=t; m.className='msg'+(cls?' '+cls:''); }
 function show(){
   $('to').innerHTML=C.l?(RED?'<b></b> 發的紅包':'給 <b></b> 的補丟券'):(RED?'飯糰泉發紅包啦！':'');
@@ -136,24 +139,24 @@ async function listen(){
   if(!await loadLib()){ dbg('mqtt lib✖'); return false; }
   const ps=MQTT_URLS.map(u=>new Promise(res=>{ const st={u,ok:false}; conns.push(st);
     st.c=mqtt.connect(u,{clientId:'rcv_'+rnd().slice(0,12),clean:true,connectTimeout:7000,reconnectPeriod:3000});
-    st.c.on('connect',()=>{ st.ok=true; st.c.subscribe('rice/'+CFG.TOPIC,{qos:0},()=>res(true)); });
+    st.c.on('connect',()=>{ st.ok=true; if(C&&C.i) st.c.subscribe('rice/'+CFG.TOPIC+'/st/'+C.i,{qos:0}); st.c.subscribe('rice/'+CFG.TOPIC,{qos:0},()=>res(true)); });
     st.c.on('offline',()=>{ st.ok=false; }); st.c.on('close',()=>{ st.ok=false; }); st.c.on('error',()=>{});
-    st.c.on('message',(t,buf)=>{ try{ onReply(new TextDecoder().decode(buf)); }catch(_){} });
+    st.c.on('message',(t,buf)=>{ try{ const txt=new TextDecoder().decode(buf); if(t.indexOf('/st/')>0){ try{ const b=txt?JSON.parse(txt):null; if(!BOARD||!b||b.at>=BOARD.at){ BOARD=b; onBoard(); } }catch(_){} return; } onReply(txt); }catch(_){} });
     setTimeout(()=>res(false),7000); }));
   const first=await Promise.race([Promise.any(ps.map(p=>p.then(x=>x?x:Promise.reject()))).catch(()=>false),new Promise(r=>setTimeout(()=>r(false),7500))]);
   setTimeout(()=>dbg(conns.map(x=>(x.u.includes('hivemq')?'H':'E')+(x.ok?'✔':'✖')).join(' ')),1500);
   return first;
 }
-async function send(op,extra,nonce){
+async function send(op,extra,nonce,claimTopic,wait){
   nonce=nonce||rnd(); const ts=Math.floor(Date.now()/1000), rid=rnd().slice(0,10);
   const proof=b64e(await hmac(b64d(S),op+'|'+nonce+'|'+ts));
   const body=JSON.stringify(Object.assign({op,p:P,nonce,ts,proof,rid},extra||{}));
   for(let i=0;i<10&&!conns.some(x=>x.ok);i++) await new Promise(r=>setTimeout(r,500));
   return new Promise(res=>{
-    const t=setTimeout(()=>{ delete cbs[rid]; dbg(op+':沒回應'); res(null); },CFG.WAIT);
+    const t=setTimeout(()=>{ delete cbs[rid]; dbg(op+':沒回應'); res(null); },wait||CFG.WAIT);
     cbs[rid]=m=>{ clearTimeout(t); dbg(op+':'+(m.ok?'ok':m.why)+(m.err?'('+m.err+')':'')); res(m); };
     const on=conns.filter(x=>x.ok); if(!on.length) dbg('連不上中繼');
-    on.forEach(x=>x.c.publish('rice/'+CFG.TOPIC,body,{qos:0}));
+    on.forEach(x=>{ x.c.publish('rice/'+CFG.TOPIC,body,{qos:0}); if(claimTopic) x.c.publish('rice/'+CFG.TOPIC+'/g/'+C.i+'/'+claimTopic,body,{qos:1,retain:true}); });   // 紅包：另外放進登記處（伺服器保留，OBS 沒開也算數）
   });
 }
 const OFFLINE='飯糰泉的小奇點現在沒開著（OBS 沒開），等飯糰泉開著 OBS 的時候再來按喔～';
@@ -174,8 +177,8 @@ function handle(m,isUse){
 function redState(m){
   const mine=getMine();
   if(m){ if(m.left!=null){ left=m.left; show(); } showGrabs(m.g); }
-  if(mine){ showMine(mine); if(!m&&!mine.f) setMsg('你搶到了 '+mine.a+' 顆！🧧 飯糰泉現在好像沒開台，開台時再來按「丟！」','ok'); $('logins').classList.remove('on'); return false; }
-  if(!m){ setMsg(OFFLINE,'bad'); return false; }
+  if(mine){ showMine(mine); if(!m&&!mine.f&&!mine.pend) setMsg('你搶到了 '+mine.a+' 顆！🧧 飯糰泉現在好像沒開台，開台時再來按「丟！」','ok'); $('logins').classList.remove('on'); return false; }
+  if(!m){ if(BOARD&&BOARD.g.length>=C.m){ setMsg(WHY.used,'bad'); $('logins').classList.remove('on'); return false; } return true; }   // OBS 沒開也能登記搶
   if(!m.ok&&WHY[m.why]&&m.why!=='login'){ setMsg(WHY[m.why],'bad'); $('logins').classList.remove('on'); return false; }
   if(left!=null&&left<=0){ setMsg(WHY.used,'bad'); $('logins').classList.remove('on'); return false; }
   return true;
@@ -185,23 +188,38 @@ function showMine(mine){
   $('grabs').classList.add('on');
   if(mine.k&&!mine.f){ $('mylink').classList.add('on'); $('mylinkIn').value=BASE+'#'+P+'.'+S+'.'+mine.k; } else $('mylink').classList.remove('on');
   if(mine.f){ setMsg(mine.nm+'，你的 '+mine.a+' 顆已經丟出去了，謝謝你～🍙','ok'); $('go').style.display='none'; return; }
+  if(mine.pend){ setMsg(mine.nm+'，登記好了！🧧 飯糰泉打開 OBS 時會照登記順序分紅包，之後回來這頁（或打開下面的專屬連結）就看得到你搶到幾顆','ok'); $('go').style.display='none'; return; }
   setMsg(mine.nm+'，你搶到了 '+mine.a+' 顆！🧧 想丟的時候按下面的按鈕（開台時才丟得出去）','ok');
   $('go').style.display=''; $('go').disabled=false; $('go').textContent='丟！（'+mine.a+' 顆）';
 }
 async function grab(lg){
   if(busy) return; busy=true; $('logins').classList.remove('on'); setMsg('搶紅包中…🧧');
-  const K=crypto.getRandomValues(new Uint8Array(18)), h=b64e(new Uint8Array(await crypto.subtle.digest('SHA-256',K)));
-  const m=await send('grab',{prov:lg.prov,tok:lg.tok,h},lg.nonce); busy=false;
-  NONCE=rnd(); initGoogle();   // 用過的號碼不能再用
-  if(!m){ setMsg(OFFLINE,'bad'); $('logins').classList.add('on'); return; }
+  let pre=null; try{ pre=JSON.parse(localStorage.getItem('rc_k:'+C.i)||'null'); }catch(e){}
+  if(!pre||pre.n!==lg.nonce){ busy=false; setMsg('登入要在同一個瀏覽器完成，請再按一次登入 🙏','bad'); $('logins').classList.add('on'); return; }
+  const K=b64d(pre.k), h=await sha(K), pl=jwtPl(lg.tok), nm=String((lg.prov==='google'?pl.name:pl.preferred_username)||'小醋米').slice(0,30);
+  const acct=(await sha(lg.prov+'|'+(pl.sub||''))).slice(0,16);
+  const m=await send('grab',{prov:lg.prov,tok:lg.tok,h},lg.nonce,acct); busy=false;
+  if(!m){   // 小奇點沒開：已經放進登記處，飯糰泉打開 OBS 時會照登記順序分
+    const mine={nm,a:0,k:pre.k,f:0,pend:1,t:Date.now()}; localStorage.setItem(myKey,JSON.stringify(mine)); localStorage.removeItem('rc_k:'+C.i);
+    pop(4); showMine(mine); return; }
+  localStorage.removeItem('rc_k:'+C.i);
   if(m.left!=null){ left=m.left; show(); } showGrabs(m.g);
-  if(m.ok){ const mine={nm:m.nm,a:m.amt,k:b64e(K),f:m.fired?1:0}; localStorage.setItem(myKey,JSON.stringify(mine));
+  if(m.ok){ const mine={nm:m.nm,a:m.amt,k:pre.k,f:m.fired?1:0}; localStorage.setItem(myKey,JSON.stringify(mine));
     if(!m.dup) pop(Math.min(6,m.amt)); showMine(mine); if(m.dup&&!m.fired) setMsg(m.nm+'，你之前搶到 '+m.amt+' 顆，已經幫你拿回來了！想丟的時候按下面的按鈕','ok'); return; }
   setMsg(WHY[m.why]||'沒搶到，再試一次？','bad');
   if(m.why==='login'||!WHY[m.why]) $('logins').classList.add('on');
 }
+/* 公告欄更新：待確認的登記 → 看有沒有分到 */
+async function onBoard(){
+  if(!RED||!C) return; const b=BOARD; if(!b){ return; }
+  showGrabs(b.g.map(x=>[x[0],x[1],x[2],x[3]])); if(left==null||b.at){ left=Math.max(0,C.m-b.g.length); show(); }
+  const mine=getMine(); if(!mine||!mine.k) return;
+  const hp=(await sha(b64d(mine.k))).slice(0,10), row=b.g.find(x=>x[4]===hp);
+  if(row){ const nm={nm:row[0],a:row[1],k:mine.k,f:row[3]}; const ch=mine.pend||mine.a!==nm.a||mine.f!==nm.f; localStorage.setItem(myKey,JSON.stringify(nm)); if(ch){ if(mine.pend) pop(Math.min(6,nm.a)); showMine(nm); } }
+  else if(mine.pend&&b.g.length>=C.m&&b.at>mine.t){ localStorage.removeItem(myKey); $('mylink').classList.remove('on'); $('go').style.display='none'; setMsg('紅包被搶光了～這次沒搶到，下次早點來！🧧','bad'); }
+}
 async function fire(){
-  const mine=getMine(); if(!mine||busy) return; busy=true; $('go').disabled=true; setMsg('丟丟中…');
+  const mine=getMine(); if(!mine||busy||mine.pend) return; busy=true; $('go').disabled=true; setMsg('丟丟中…');
   const m=await send('fire',{k:mine.k}); busy=false;
   if(!m){ setMsg(OFFLINE,'bad'); $('go').disabled=false; return; }
   showGrabs(m.g);
@@ -209,7 +227,9 @@ async function fire(){
   if(m.why==='nokey'){ localStorage.removeItem(myKey); setMsg(WHY.nokey,'bad'); $('go').style.display='none'; $('logins').classList.add('on'); initGoogle(); return; }
   setMsg(WHY[m.why]||'沒有丟成功，再試一次？','bad'); $('go').disabled=!!WHY[m.why];
 }
-function oauth(prov){
+async function oauth(prov){
+  const K=crypto.getRandomValues(new Uint8Array(18)), NONCE=await bindOf(C.i,await sha(K));
+  localStorage.setItem('rc_k:'+C.i,JSON.stringify({k:b64e(K),n:NONCE}));
   const st=(prov==='google'?'g':'tw')+'~'+NONCE+'~'+P+'.'+S;
   const q=prov==='google'
     ?new URLSearchParams({client_id:CFG.GOOGLE_CLIENT_ID,redirect_uri:REDIRECT,response_type:'id_token',scope:'openid profile',state:st,nonce:NONCE,prompt:'select_account'})
@@ -239,11 +259,13 @@ $('mylinkCp').onclick=async()=>{ try{ await navigator.clipboard.writeText($('myl
   if(!RED) return handle(await send('peek'),false);
   let myH='';
   if(MYK){ try{ myH=b64e(new Uint8Array(await crypto.subtle.digest('SHA-256',b64d(MYK)))); }catch(e){} }
-  const pk=await send('peek',myH?{h:myH}:{});
-  if(login) return grab(login);          // 登入剛回來
+  if(login) return grab(login);          // 登入剛回來（不用先問，OBS 沒開也能登記）
+  const pk=await send('peek',myH?{h:myH}:{},null,null,5000);
+  if(MYK&&!pk&&!getMine()) localStorage.setItem(myKey,JSON.stringify({nm:'你',a:0,k:MYK,f:0,pend:1,t:0}));   // 換裝置打開專屬連結、OBS 沒開：等公告欄
   if(MYK){ if(pk&&pk.mine){ localStorage.setItem(myKey,JSON.stringify({nm:pk.mine.nm,a:pk.mine.a,k:MYK,f:pk.mine.f})); }
     else if(pk&&pk.ok){ const mm=getMine(); if(!mm||mm.k===MYK) localStorage.removeItem(myKey); setMsg('這條專屬連結已經失效了（可能在別的裝置重新登入過），請用那台裝置的連結，或重新登入一次 🙏','bad'); } }
-  if(redState(pk)){ setMsg('登入後就會自動搶，每個帳號限搶一次'); $('logins').classList.add('on'); initGoogle(); }
+  if(redState(pk)){ setMsg(pk?'登入後就會自動搶，每個帳號限搶一次':'登入就能搶！飯糰泉現在沒開 OBS，會先幫你登記，開 OBS 時照順序分 🧧'); $('logins').classList.add('on'); }
+  onBoard();
 })();
 </script>
 </body>
