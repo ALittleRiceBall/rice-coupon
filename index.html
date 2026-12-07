@@ -104,12 +104,17 @@ const [P,S,MYK]=code.split('.');   // 第三段 = 專屬連結的密語
 let C=null; try{ C=JSON.parse(new TextDecoder().decode(b64d(P))); }catch(e){}
 const RED=!!(C&&C.k==='r');
 let left=null, busy=false, cbs={}, myKey='rc_mine:'+(C&&C.i);
+const SIGN_PUB={kty:'EC',crv:'P-256',x:'tKbo9EsYWYN95Nat96beijjcjZW425M7C9iOtIL6V2Y',y:'yxZ6FxdSRGN90S1qds9CO8wcdA1NfoAfaPXNAWozbXc'};   // 小奇點的簽章公鑰：回覆／公告欄沒有正確簽章就不採用
+let pubKey=null;
+async function opened(txt){ try{ const w=JSON.parse(txt); if(!w||!w.b||!w.sg) return null;
+  if(!pubKey) pubKey=await crypto.subtle.importKey('jwk',SIGN_PUB,{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+  return await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},pubKey,b64d(w.sg),enc.encode(w.b))?JSON.parse(w.b):null; }catch(e){ return null; } }
 let BOARD=null;    // 紅包公告欄（小奇點最後一次公布的：誰搶到幾顆）
 const sha=async str=>b64e(new Uint8Array(await crypto.subtle.digest('SHA-256',typeof str==='string'?enc.encode(str):str)));
 const bindOf=async(i,h)=>(await sha('rc|'+i+'|'+h)).slice(0,22);
 const jwtPl=t=>{ try{ return JSON.parse(new TextDecoder().decode(b64d(String(t).split('.')[1]))); }catch(e){ return {}; } };
 
-const DBG=[]; function dbg(t){ DBG.push(t); if(DBG.length>4) DBG.shift(); $('dbg').textContent='v1.6｜'+DBG.join('｜'); }
+const DBG=[]; function dbg(t){ DBG.push(t); if(DBG.length>4) DBG.shift(); $('dbg').textContent='v1.7｜'+DBG.join('｜'); }
 function setMsg(t,cls){ const m=$('msg'); m.textContent=t; m.className='msg'+(cls?' '+cls:''); }
 function show(){
   $('to').innerHTML=C.l?(RED?'<b></b> 發的紅包':'給 <b></b> 的補丟券'):(RED?'飯糰泉發紅包啦！':'');
@@ -132,16 +137,16 @@ const WHY={revoked:'這張已經被收回了 🙇',expired:'已經過期了 ⌛'
 /* 中繼：MQTT 公開伺服器（免費、無每日上限）。同時連兩台，兩台都送、兩台都聽，誰先回用誰 */
 const MQTT_URLS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt'];
 const conns=[];
-function onReply(txt){ let m; try{ m=JSON.parse(txt); }catch(_){ return; } if(!m.re||!cbs[m.rid]) return; const f=cbs[m.rid]; delete cbs[m.rid]; f(m); }
+async function onReply(txt){ const m=await opened(txt); if(!m||!m.re||!cbs[m.rid]) return; const f=cbs[m.rid]; delete cbs[m.rid]; f(m); }
 function loadLib(){ return new Promise(res=>{ if(window.mqtt) return res(true); const s=document.createElement('script'); s.src='https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js';
   s.onload=()=>res(true); s.onerror=()=>res(false); document.head.appendChild(s); }); }
 async function listen(){
   if(!await loadLib()){ dbg('mqtt lib✖'); return false; }
   const ps=MQTT_URLS.map(u=>new Promise(res=>{ const st={u,ok:false}; conns.push(st);
     st.c=mqtt.connect(u,{clientId:'rcv_'+rnd().slice(0,12),clean:true,connectTimeout:7000,reconnectPeriod:3000});
-    st.c.on('connect',()=>{ st.ok=true; if(C&&C.i) st.c.subscribe('rice/'+CFG.TOPIC+'/st/'+C.i,{qos:0}); st.c.subscribe('rice/'+CFG.TOPIC,{qos:0},()=>res(true)); });
+    st.c.on('connect',()=>{ st.ok=true; if(C&&C.i){ st.c.subscribe('rice/'+CFG.TOPIC+'/st/'+C.i,{qos:0}); if(RED) st.c.subscribe('rice/'+CFG.TOPIC+'/g/'+C.i+'/+',{qos:0}); } st.c.subscribe('rice/'+CFG.TOPIC,{qos:0},()=>res(true)); });
     st.c.on('offline',()=>{ st.ok=false; }); st.c.on('close',()=>{ st.ok=false; }); st.c.on('error',()=>{});
-    st.c.on('message',(t,buf)=>{ try{ const txt=new TextDecoder().decode(buf); if(t.indexOf('/st/')>0){ try{ const b=txt?JSON.parse(txt):null; if(!BOARD||!b||b.at>=BOARD.at){ BOARD=b; onBoard(); } }catch(_){} return; } onReply(txt); }catch(_){} });
+    st.c.on('message',(t,buf)=>{ try{ const txt=new TextDecoder().decode(buf); if(t.indexOf('/st/')>0){ opened(txt).then(b=>{ if(b&&b.st&&b.i===C.i&&(!BOARD||b.at>=BOARD.at)){ BOARD=b; onBoard(); } }); return; } if(t.indexOf('/g/')>0){ guardSeen(t.slice(t.lastIndexOf('/')+1),txt); return; } onReply(txt); }catch(_){} });
     setTimeout(()=>res(false),7000); }));
   const first=await Promise.race([Promise.any(ps.map(p=>p.then(x=>x?x:Promise.reject()))).catch(()=>false),new Promise(r=>setTimeout(()=>r(false),7500))]);
   setTimeout(()=>dbg(conns.map(x=>(x.u.includes('hivemq')?'H':'E')+(x.ok?'✔':'✖')).join(' ')),1500);
@@ -156,7 +161,8 @@ async function send(op,extra,nonce,claimTopic,wait){
     const t=setTimeout(()=>{ delete cbs[rid]; dbg(op+':沒回應'); res(null); },wait||CFG.WAIT);
     cbs[rid]=m=>{ clearTimeout(t); dbg(op+':'+(m.ok?'ok':m.why)+(m.err?'('+m.err+')':'')); res(m); };
     const on=conns.filter(x=>x.ok); if(!on.length) dbg('連不上中繼');
-    on.forEach(x=>{ x.c.publish('rice/'+CFG.TOPIC,body,{qos:0}); if(claimTopic) x.c.publish('rice/'+CFG.TOPIC+'/g/'+C.i+'/'+claimTopic,body,{qos:1,retain:true}); });   // 紅包：另外放進登記處（伺服器保留，OBS 沒開也算數）
+    on.forEach(x=>{ x.c.publish('rice/'+CFG.TOPIC,body,{qos:0}); if(claimTopic) x.c.publish('rice/'+CFG.TOPIC+'/g/'+C.i+'/'+claimTopic,body,{qos:1,retain:true}); });
+    if(claimTopic) guardKeep(claimTopic,body);   // 紅包：另外放進登記處（伺服器保留，OBS 沒開也算數）
   });
 }
 const OFFLINE='飯糰泉的小奇點現在沒開著（OBS 沒開），等飯糰泉開著 OBS 的時候再來按喔～';
@@ -210,6 +216,39 @@ async function grab(lg){
   if(m.why==='login'||!WHY[m.why]) $('logins').classList.add('on');
 }
 /* 公告欄更新：待確認的登記 → 看有沒有分到 */
+/* ---------- 登記處守護：每個打開這頁的人都幫忙備份所有人的紅包登記 ----------
+   登記放在伺服器的「保留訊息」，任何人都能用空訊息把它蓋掉，所以：
+   - 每則登記都能自己證明是真的（Twitch／Google 簽過的登入、券的證明、跟帳號綁定的位置），這裡會驗
+   - 看到的真登記存在自己的瀏覽器；發現被清掉或被換成假的 → 隨機等幾秒後放回去（原本的登記時間不變，順序不會亂）
+   - 小奇點公告欄（有簽章）已經列出的就不用再守 */
+const JWKS={google:'https://www.googleapis.com/oauth2/v3/certs',twitch:'https://id.twitch.tv/oauth2/keys'};
+const ISS={google:['https://accounts.google.com','accounts.google.com'],twitch:['https://id.twitch.tv/oauth2']};
+const jw={};
+async function jwtOK(prov,tok){ try{ if(!JWKS[prov]) return null; const [h,b,sg]=String(tok).split('.'); const hd=JSON.parse(new TextDecoder().decode(b64d(h))), pl=JSON.parse(new TextDecoder().decode(b64d(b)));
+  jw[prov]=jw[prov]||fetch(JWKS[prov]).then(r=>r.json()).then(j=>j.keys||[]).catch(()=>{ delete jw[prov]; return []; });
+  const k=(await jw[prov]).find(x=>x.kid===hd.kid); if(!k) return 'nokey';
+  const key=await crypto.subtle.importKey('jwk',{kty:k.kty,n:k.n,e:k.e,alg:'RS256',ext:true},{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+  if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,b64d(sg),enc.encode(h+'.'+b))) return null;
+  const aud=prov==='google'?CFG.GOOGLE_CLIENT_ID:CFG.TWITCH_CLIENT_ID; if(![].concat(pl.aud||[]).includes(aud)||!ISS[prov].includes(pl.iss)) return null; return pl; }catch(e){ return null; } }
+async function claimOK(acct,txt){ try{ const m=JSON.parse(txt); if(!m||m.op!=='grab'||m.p!==P||!m.h||!m.tok) return null;
+  if(b64e(await hmac(b64d(S),'grab|'+m.nonce+'|'+m.ts))!==m.proof) return null;
+  if(m.nonce!==await bindOf(C.i,m.h)) return null;
+  const pl=await jwtOK(m.prov,m.tok); if(!pl) return null; if(pl==='nokey') return m;   // 金鑰換過了：其他都對就先當真的
+  if(pl.nonce!==m.nonce||(await sha(m.prov+'|'+pl.sub)).slice(0,16)!==acct) return null; return m; }catch(e){ return null; } }
+const GK='rc_claims:'+(C&&C.i), seenG={}, fixT={};
+const gLoad=()=>{ try{ return JSON.parse(localStorage.getItem(GK)||'{}'); }catch(e){ return {}; } };
+function gSave(o){ const ks=Object.keys(o); if(ks.length>300) ks.sort((a,b)=>o[a].ts-o[b].ts).slice(0,ks.length-300).forEach(k=>delete o[k]); try{ localStorage.setItem(GK,JSON.stringify(o)); }catch(e){} }
+function guardKeep(acct,body){ const o=gLoad(); o[acct]={b:body,ts:+JSON.parse(body).ts||0}; gSave(o); seenG[acct]=body; }
+async function guardSeen(acct,txt){ seenG[acct]=txt; const o=gLoad(), mine=o[acct];
+  if(mine&&txt===mine.b) return;
+  const m=txt?await claimOK(acct,txt):null;
+  if(m&&(!mine||(+m.ts||0)>=mine.ts)){ o[acct]={b:txt,ts:+m.ts||0}; gSave(o); return; }   // 新的真登記（同帳號重新登入）
+  if(mine) guardFix(acct); }
+function guardFix(acct){ if(fixT[acct]) return; fixT[acct]=setTimeout(()=>{ delete fixT[acct]; const o=gLoad(), mine=o[acct]; if(!mine||seenG[acct]===mine.b) return;
+  conns.filter(x=>x.ok).forEach(x=>x.c.publish('rice/'+CFG.TOPIC+'/g/'+C.i+'/'+acct,mine.b,{qos:1,retain:true})); seenG[acct]=mine.b; dbg('補回登記'); },1000+Math.random()*4000); }
+function guardSweep(){ const o=gLoad(); let ch=0;
+  if(BOARD) for(const a in o){ try{ const hp=JSON.parse(o[a].b).h.slice(0,10); if(BOARD.g.some(x=>x[4]===hp)){ delete o[a]; ch=1; } }catch(e){} }
+  if(ch) gSave(o); for(const a in o) if(seenG[a]!==o[a].b) guardFix(a); }
 async function onBoard(){
   if(!RED||!C) return; const b=BOARD; if(!b){ return; }
   showGrabs(b.g.map(x=>[x[0],x[1],x[2],x[3]])); if(left==null||b.at){ left=Math.max(0,C.m-b.g.length); show(); }
@@ -256,6 +295,7 @@ $('mylinkCp').onclick=async()=>{ try{ await navigator.clipboard.writeText($('myl
   if(C.e&&Date.now()>C.e){ setMsg(WHY.expired,'bad'); return; }
   if(!window.crypto||!crypto.subtle){ setMsg('這個瀏覽器不支援，換一個瀏覽器試試 🙏','bad'); return; }
   await listen();
+  if(RED) setTimeout(guardSweep,3500);
   if(!RED) return handle(await send('peek'),false);
   let myH='';
   if(MYK){ try{ myH=b64e(new Uint8Array(await crypto.subtle.digest('SHA-256',b64d(MYK)))); }catch(e){} }
