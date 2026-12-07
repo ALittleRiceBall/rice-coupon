@@ -127,20 +127,22 @@ const jwtPl=t=>{ try{ return JSON.parse(new TextDecoder().decode(b64d(String(t).
 
 const DBG=[]; function dbg(t){ DBG.push(t); if(DBG.length>4) DBG.shift(); $('dbg').textContent='v1.8｜'+DBG.join('｜'); }
 function setMsg(t,cls){ const m=$('msg'); m.textContent=t; m.className='msg'+(cls?' '+cls:''); }
+/* 安全寫入：字串一律當純文字，[標籤,文字] 會建立該元素並用 textContent 填入（不用 innerHTML，避免 XSS） */
+function fill(el,...ps){ el.textContent=''; ps.forEach(p=>el.append(Array.isArray(p)?Object.assign(document.createElement(p[0]),{textContent:String(p[1])}):String(p))); }
 function show(){
-  $('to').innerHTML=C.l?(RED?'<b></b> 發的紅包':'給 <b></b> 的補丟券'):(RED?'飯糰泉發紅包啦！':'');
-  if(C.l) $('to').querySelector('b').textContent=C.l;
-  if(RED){ $('big').innerHTML=(C.mo==='l'?C.T:C.n*C.m)+'<small>顆</small>'; $('big').nextElementSibling.textContent=C.mo==='l'?'拼手氣，'+C.m+' 份隨機分':'分成 '+C.m+' 份，每份 '+C.n+' 顆';
-    $('left').innerHTML=left==null?'共 <b>'+C.m+'</b> 份':'剩 <b>'+left+'</b> / '+C.m+' 份'; }
-  else{ $('big').innerHTML=C.n+'<small>顆</small>'; $('left').innerHTML=left==null?'可用 <b>'+C.m+'</b> 次':'剩 <b>'+left+'</b> / '+C.m+' 次'; }
+  if(C.l) fill($('to'),...(RED?[['b',C.l],' 發的紅包']:['給 ',['b',C.l],' 的補丟券'])); else $('to').textContent=RED?'飯糰泉發紅包啦！':'';
+  if(RED){ fill($('big'),C.mo==='l'?C.T:C.n*C.m,['small','顆']); $('big').nextElementSibling.textContent=C.mo==='l'?'拼手氣，'+C.m+' 份隨機分':'分成 '+C.m+' 份，每份 '+C.n+' 顆';
+    if(left==null) fill($('left'),'共 ',['b',C.m],' 份'); else fill($('left'),'剩 ',['b',left],' / '+C.m+' 份'); }
+  else{ fill($('big'),C.n,['small','顆']); if(left==null) fill($('left'),'可用 ',['b',C.m],' 次'); else fill($('left'),'剩 ',['b',left],' / '+C.m+' 次'); }
 }
 function showGrabs(g){
   if(!RED||!g) return; $('grabs').classList.toggle('on',g.length>0);
   $('grabsH').textContent='已被搶 '+g.length+' / '+C.m+' 份（✓ = 已經丟了）';
   let best=(C.mo==='l'&&g.length===C.m)?Math.max(...g.map(x=>x[1])):-1;
-  $('grabsL').innerHTML=''; g.forEach(([nm,a,pv,f])=>{ const r=document.createElement('div'); r.className='r';
-    r.innerHTML='<span><span class="n"></span>'+(a===best?'<span class="best">👑 手氣最佳</span>':'')+'</span><b>'+a+' 顆'+(f?' ✓':'')+'</b>';
-    r.querySelector('.n').textContent=(pv==='g'?'▶ ':'🟣 ')+nm; $('grabsL').appendChild(r); best===a&&(best=-2); });
+  $('grabsL').textContent=''; g.forEach(([nm,a,pv,f])=>{ const r=document.createElement('div'); r.className='r';
+    const sp=document.createElement('span'), n=document.createElement('span'); n.className='n'; n.textContent=(pv==='g'?'▶ ':'🟣 ')+nm; sp.append(n);
+    if(a===best){ const bs=document.createElement('span'); bs.className='best'; bs.textContent='👑 手氣最佳'; sp.append(bs); }
+    const bb=document.createElement('b'); bb.textContent=a+' 顆'+(f?' ✓':''); r.append(sp,bb); $('grabsL').appendChild(r); best===a&&(best=-2); });
 }
 const WHY={revoked:'這張已經被收回了 🙇',expired:'已經過期了 ⌛',used:RED?'紅包被搶光了～下次早點來！🧧':'次數用完囉～謝謝你！🍙',bad:'這個連結不正確，請跟飯糰泉確認 🙏',
   login:'登入驗證失敗，再登入一次試試 🙏',nokey:'這台裝置找不到你的紅包，請重新登入一次就能拿回來 🙏'};
